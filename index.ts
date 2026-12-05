@@ -14,6 +14,8 @@ import { Type } from "typebox";
 import { breakEvenDeadline, nextStep, readWholePrefix } from "./schedule.ts";
 
 const ENTRY_TYPE = "keep-cache-warm";
+/** Not Pi's "cache_warm": piWarmTimes() counts every cache_warm usage entry as one of Pi's own refreshes. */
+const USAGE_KIND = "keep_cache_warm";
 const MINUTE = 60_000;
 
 /** The tool's own sentences, read back for display only. Results from older versions lack the start hint. */
@@ -208,6 +210,8 @@ export default function keepCacheWarm(pi: ExtensionAPI): void {
     }
     const usage: Usage = message.usage;
     pi.appendEntry(ENTRY_TYPE, { kind: "warm", provider: message.provider, model: message.model, usage });
+    // Pi 1.7 has no appendUsage; from 1.8, the warm counts in Pi's session totals.
+    if (typeof pi.appendUsage === "function") pi.appendUsage({ kind: USAGE_KIND, provider: message.provider, model: message.responseModel ?? message.model, usage });
     run.warms += 1;
     run.cost += usage.cost.total;
     if (!readWholePrefix(usage, run.prefixTokens)) {

@@ -19,17 +19,22 @@ const anthropicStyleModel = {
   maxTokens: 128_000,
 };
 
-/** Loads the extension against a fake Pi and drives one real request, a tool call, and the settle. */
-function harness(prefixTokens: number, warmRead = prefixTokens, model: any = anthropicStyleModel) {
+/** How the fake Pi differs from the default: Pi 1.7 has no `appendUsage`; a failing provider answers each warm with an error. */
+type Variant = { withoutAppendUsage?: boolean; warmError?: string };
+
+/** Loads the extension against a fake Pi (1.8 shape by default) and drives one real request, a tool call, and the settle. */
+function harness(prefixTokens: number, warmRead = prefixTokens, model: any = anthropicStyleModel, variant: Variant = {}) {
   const handlers = new Map<string, Function>();
   const branch: { type: string; kind: string; timestamp: string }[] = [];
   const entries: { customType: string; data: any }[] = [];
+  const usageRecords: unknown[] = [];
   const warms: unknown[] = [];
   let tool: any;
   const pi: any = {
     on: (event: string, handler: Function) => handlers.set(event, handler),
     registerTool: (definition: any) => (tool = definition),
     appendEntry: (customType: string, data: any) => entries.push({ customType, data }),
+    appendUsage: variant.withoutAppendUsage ? undefined : (record: unknown) => usageRecords.push(record),
     sendMessage: (message: any) => entries.push({ customType: "message", data: message }),
     getSettings: () => ({}),
   };
@@ -42,7 +47,10 @@ function harness(prefixTokens: number, warmRead = prefixTokens, model: any = ant
       streamSimple: (_model: unknown, _context: unknown, options: any) => {
         warms.push(options.onPayload());
         const usage = { input: 2, output: 1, cacheRead: warmRead, cacheWrite: prefixTokens - warmRead, cost: { total: 0.001 } };
-        return { result: async () => ({ stopReason: "stop", provider: "anthropic", model: model.id, usage }) };
+        const message = variant.warmError
+          ? { stopReason: "error", errorMessage: variant.warmError, provider: "anthropic", model: model.id, usage }
+          : { stopReason: "stop", provider: "anthropic", model: model.id, responseModel: `${model.id}-20261201`, usage };
+        return { result: async () => message };
       },
     },
   };
@@ -69,6 +77,7 @@ function harness(prefixTokens: number, warmRead = prefixTokens, model: any = ant
   };
   return {
     entries,
+    usageRecords,
     warms,
     simulatePi,
     async arm(minutes: number) {
@@ -188,6 +197,34 @@ test("a warm that does not read the whole prefix stops warming and says so", asy
   assert.match(message?.data.content, /did not read the prefix from the cache: read 1651 of 3000 tokens, wrote 1349/);
   await advance(10 * MINUTE);
   assert.equal(run.warms.length, 1);
+});
+
+test("each warm adds its whole usage to Pi's session totals as keep_cache_warm, under the model that answered", async () => {
+  const run = harness(3_000);
+  await run.arm(40);
+  await advance(281_000);
+  const usage = { input: 2, output: 1, cacheRead: 3_000, cacheWrite: 0, cost: { total: 0.001 } };
+  assert.deepEqual(run.usageRecords, [{ kind: "keep_cache_warm", provider: "anthropic", model: "test-model-20261201", usage }]);
+  const warmEntries = run.entries.filter((entry) => entry.data.kind === "warm");
+  assert.deepEqual(warmEntries.map((entry) => entry.data.usage), [usage], "the custom warm entry stays");
+});
+
+test("a failed warm adds no usage to Pi's session totals", async () => {
+  const run = harness(3_000, 3_000, anthropicStyleModel, { warmError: "overloaded" });
+  await run.arm(40);
+  await advance(281_000);
+  assert.equal(run.warms.length, 1);
+  assert.deepEqual(run.usageRecords, []);
+  assert.equal(run.entries.find((entry) => entry.data.kind === "stop")?.data.reason, "guard");
+});
+
+test("on Pi 1.7, without pi.appendUsage, warms are recorded as today and warming goes on", async () => {
+  const run = harness(3_000, 3_000, anthropicStyleModel, { withoutAppendUsage: true });
+  await run.arm(40);
+  await advance(561_000);
+  assert.equal(run.warms.length, 2);
+  assert.equal(run.entries.filter((entry) => entry.data.kind === "warm").length, 2);
+  assert.ok(!run.entries.some((entry) => entry.data.kind === "stop"));
 });
 
 test("a mid-window wake pauses warming and resumes toward the same deadline, without double-warming", async () => {

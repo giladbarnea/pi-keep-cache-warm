@@ -17,10 +17,13 @@ import {
   ModelRuntime,
   SessionManager,
   SettingsManager,
+  VERSION,
 } from "@earendil-works/pi-coding-agent";
 import keepCacheWarm from "../index.ts";
 
 const MINUTE = 60_000;
+/** This pin's Pi. From 1.8 on, extensions can add usage to Pi's session totals. */
+const PI_COUNTS_EXTENSION_USAGE = !VERSION.startsWith("1.7.");
 const TOKENS_PER_MESSAGE = 1_000;
 const TTL_MS = 300_000;
 
@@ -197,6 +200,23 @@ const warmsAfter = (requests: ProviderRequest[], time: number) => requests.filte
 
 beforeEach(() => mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 }));
 afterEach(() => mock.timers.reset());
+
+test("warms count once in Pi's session cost from Pi 1.8 on, and not on Pi 1.7", async (t) => {
+  const run = await world([...ARM]);
+  t.after(() => run.session.dispose());
+  await run.arm();
+  const costBefore = run.session.getSessionStats().cost;
+  await advance(25 * MINUTE);
+  const warms = warmsAfter(run.requests, 0);
+  assert.equal(warms.length, 4);
+  const usageEntries = run.session.sessionManager.getEntries().filter((entry) => entry.type === "usage");
+  assert.deepEqual(
+    usageEntries.map((entry) => entry.kind),
+    PI_COUNTS_EXTENSION_USAGE ? ["keep_cache_warm", "keep_cache_warm", "keep_cache_warm", "keep_cache_warm"] : [],
+  );
+  const expected = costBefore + (PI_COUNTS_EXTENSION_USAGE ? warms.length * 0.001 : 0);
+  assert.equal(run.session.getSessionStats().cost.toFixed(6), expected.toFixed(6));
+});
 
 test("a wake that fails but succeeds on Pi's own retry resumes toward the same deadline from the successful request", async (t) => {
   const run = await world([...ARM, OVERLOADED, { text: "Done." }]);

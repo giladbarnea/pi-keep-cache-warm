@@ -27,9 +27,11 @@ While armed, the extension resends the last request's exact provider payload wit
 - **Guard.** If a warm writes to the cache or reads less than the saved prefix, the cache entry was lost. Warming stops at once, and a visible message in the session reports what the warm read.
 - **Scope.** It only works for models that Pi declares a prompt-cache lifetime for and can replay with a one-token cap. Models with budget-based thinking (for example Claude Haiku 4.5 with thinking on) and OpenAI Codex models are refused, as Pi's own warmer refuses them.
 
-## Cost visibility gap
+## Cost visibility
 
-Pi records its own warms as `usage` entries of kind `cache_warm`, which count in the session totals. This extension writes each warm as a `keep-cache-warm` custom entry with its full usage instead, and the footer shows a running total. These costs do not appear in Pi's `/session` and footer totals. Pi 1.7 gives extensions no way to write `usage` entries; Pi 1.8 adds `pi.appendUsage()`, which this extension does not use yet.
+On Pi 1.8, each warm counts in Pi's session cost, as Pi's own refreshes do: the footer and `/session` include it once, as usage of kind `keep_cache_warm`. It never enters the model's context. Pi 1.7 gives extensions no way to add usage, so there Pi's totals leave the warms out.
+
+On both, each warm is also saved as a `keep-cache-warm` session entry with its full usage, and the footer shows a running total since warming last started or resumed.
 
 ## Measured
 
