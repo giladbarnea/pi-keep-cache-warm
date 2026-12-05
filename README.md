@@ -10,7 +10,7 @@ Pi's idle cache warmer stops 30 minutes after the last request, whatever the cos
 pi install npm:@giladbarnea/pi-keep-cache-warm
 ```
 
-Requires Pi 1.5.1 or later, which exports the cache-warming economics this extension uses.
+Requires Pi 1.7 or later. Tested on Pi 1.7 and 1.8.
 
 ## The tool
 

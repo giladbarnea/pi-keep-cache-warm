@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pi: ["1.5.1", "1.5.2", "1.6.0"]
+        pi: ["1.7.0", "1.8.0"]
     env:
       PI_VERSION: ${{ matrix.pi }}
     steps:
@@ -29,7 +29,7 @@ jobs:
       - name: Install test dependencies
         run: |
           npm ci --no-audit --no-fund
-          if [ "$PI_VERSION" != "1.5.2" ]; then
+          if [ "$PI_VERSION" != "1.8.0" ]; then
             npm install --no-save --package-lock=false --no-audit --no-fund "@earendil-works/pi-ai@$PI_VERSION" "@earendil-works/pi-coding-agent@$PI_VERSION"
           fi
       - name: Verify versions and run tests without user configuration
