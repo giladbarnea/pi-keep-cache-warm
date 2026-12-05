@@ -31,7 +31,7 @@ While armed, the extension resends the last request's exact provider payload wit
 
 On Pi 1.8, each warm counts in Pi's session cost, as Pi's own refreshes do: the footer and `/session` include it once, as usage of kind `keep_cache_warm`. It never enters the model's context. Pi 1.7 gives extensions no way to add usage, so there Pi's totals leave the warms out.
 
-On both, each warm is also saved as a `keep-cache-warm` session entry with its full usage, and the footer shows the window's running total.
+On both, each warm is also saved as a `keep-cache-warm` session entry with its full usage, and the footer shows a running total since warming last started or resumed.
 
 ## Measured
 
