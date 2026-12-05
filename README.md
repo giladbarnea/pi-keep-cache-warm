@@ -10,7 +10,7 @@ Pi's idle cache warmer stops 30 minutes after the last request, whatever the cos
 pi install npm:@giladbarnea/pi-keep-cache-warm
 ```
 
-Requires Pi 1.5.1 or later, which exports the cache-warming economics this extension uses.
+Requires Pi 1.7 or later. Tested on Pi 1.7 and 1.8.
 
 ## The tool
 
@@ -29,7 +29,7 @@ While armed, the extension resends the last request's exact provider payload wit
 
 ## Cost visibility gap
 
-Pi records its own warms as `usage` entries of kind `cache_warm`, which count in the session totals. Extensions cannot write `usage` entries: the documented channels for extension usage are tool results and compaction or branch summaries, and an idle warm fits neither. So each warm is written as a `keep-cache-warm` custom entry with its full usage, and the footer shows a running total. These costs do not appear in Pi's `/session` and footer totals.
+Pi records its own warms as `usage` entries of kind `cache_warm`, which count in the session totals. This extension writes each warm as a `keep-cache-warm` custom entry with its full usage instead, and the footer shows a running total. These costs do not appear in Pi's `/session` and footer totals. Pi 1.7 gives extensions no way to write `usage` entries; Pi 1.8 adds `pi.appendUsage()`, which this extension does not use yet.
 
 ## Measured
 

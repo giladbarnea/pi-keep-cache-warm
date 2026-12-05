@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { CACHE_WARMING_MAX_IDLE_AGE_MS, getCacheWarmingDelayMs } from "@earendil-works/pi-ai";
+import { GITHUB_COPILOT_MODELS } from "@earendil-works/pi-ai/providers/github-copilot.models";
 import keepCacheWarm from "../index.ts";
 
 const MINUTE = 60_000;
 
 /** An Anthropic-style model with a 5-minute cache tier and replayable (adaptive) thinking. */
-const model = {
+const anthropicStyleModel = {
   provider: "anthropic",
   id: "test-model",
   api: "anthropic-messages",
@@ -19,7 +20,7 @@ const model = {
 };
 
 /** Loads the extension against a fake Pi and drives one real request, a tool call, and the settle. */
-function harness(prefixTokens: number, warmRead = prefixTokens) {
+function harness(prefixTokens: number, warmRead = prefixTokens, model: any = anthropicStyleModel) {
   const handlers = new Map<string, Function>();
   const branch: { type: string; kind: string; timestamp: string }[] = [];
   const entries: { customType: string; data: any }[] = [];
@@ -119,6 +120,15 @@ test("Pi's cache-warming contract this extension builds on", () => {
   assert.equal(getCacheWarmingDelayMs(300_000), 270_000);
 });
 
+test("a model is warmed by its declared cache policy, not its provider: Copilot Claude from this pin's catalog", async () => {
+  const copilotClaude = GITHUB_COPILOT_MODELS["claude-sonnet-5.5"];
+  const run = harness(3_000, 3_000, copilotClaude);
+  const result = await run.arm(20);
+  assert.equal(result.details.grantedMinutes, 20);
+  await advance(281_000);
+  assert.deepEqual(run.warms, [{ model: copilotClaude.id, max_tokens: 1 }]);
+});
+
 test("minutes means warm until N minutes from now", async () => {
   const result = await harness(3_000).arm(40);
   assert.match(result.content[0].text, /^Keeping the cache warm until 40 min from now/);
@@ -144,7 +154,7 @@ test("Pi will not warm: first own warm one slot after the request, replaying the
   await advance(279_000);
   assert.equal(run.warms.length, 0);
   await advance(2_000);
-  assert.deepEqual(run.warms, [{ model: model.id, max_tokens: 1 }]);
+  assert.deepEqual(run.warms, [{ model: anthropicStyleModel.id, max_tokens: 1 }]);
 });
 
 test("Pi warming with 19 s refreshes in flight: no own warm until Pi stops at its horizon, then one slot after its last record", async () => {
