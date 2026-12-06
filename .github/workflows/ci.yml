@@ -42,3 +42,11 @@ jobs:
           env -i PATH="$PATH" HOME="$scratch/home" PI_CODING_AGENT_DIR="$scratch/agent" TMPDIR="$scratch/tmp" npm test
       - name: Check package contents
         run: npm pack --dry-run
+
+  tests:
+    name: Tests
+    if: always()
+    needs: [test]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = false
