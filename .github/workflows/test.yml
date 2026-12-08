@@ -1,4 +1,4 @@
-name: CI
+name: Tests
 
 on:
   push:
@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
+      - name: Verify release replay is a no-op
+        run: bash .github/tests/release-replay.sh
       - name: Install test dependencies
         run: |
           npm ci --no-audit --no-fund
