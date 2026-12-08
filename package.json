@@ -1,6 +1,6 @@
 {
   "name": "@giladbarnea/pi-keep-cache-warm",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Let a Pi agent keep its prompt cache warm past Pi's 30-minute idle limit while it waits for a known wake-up.",
   "keywords": [
     "pi-package",
