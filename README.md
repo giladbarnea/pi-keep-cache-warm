@@ -1,61 +1,90 @@
-# pi-keep-cache-warm
+<div align="center">
 
-A Pi extension that lets an agent keep its prompt cache warm while it waits for something it knows will wake it, such as a reminder it set or a report it asked for, past Pi's own 30-minute idle limit.
+# Keep Cache Warm
 
-Pi's idle cache warmer stops 30 minutes after the last request, whatever the cost. Pi also skips small contexts, where its 15% chance that a request comes in time does not pay for a refresh. An agent waiting for a scheduled wake-up knows better than either guess. This extension lets it say so.
+> **Your agent waits an hour. Don't pay the cold cache rewrite.**
+
+[![Pi extension](https://shieldcn.dev/badge/pi-extension.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![npm version](https://shieldcn.dev/npm/%40giladbarnea%2Fpi-keep-cache-warm.svg?variant=secondary)](https://www.npmjs.com/package/@giladbarnea/pi-keep-cache-warm)
+[![CI tests](https://shieldcn.dev/github/ci/giladbarnea/pi-keep-cache-warm.svg?workflow=test.yml&branch=main&variant=secondary)](https://github.com/giladbarnea/pi-keep-cache-warm/actions/workflows/test.yml)
+[![Pi 1.7 and 1.8](https://shieldcn.dev/badge/Pi-1.7_%7C_1.8.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![TypeScript](https://shieldcn.dev/badge/typescript.svg?logo=typescript&variant=secondary)](https://www.typescriptlang.org/)
+[![MIT license](https://shieldcn.dev/github/license/giladbarnea/pi-keep-cache-warm.svg?variant=secondary)](https://github.com/giladbarnea/pi-keep-cache-warm/blob/main/LICENSE)
+
+Pi stops warming the cache after 30 idle minutes. Your agent knows when it will be back. One tool call keeps the cache warm until then, never past break-even.
+
+</div>
+
+---
 
 ## Install
 
-```bash
+```sh
 pi install npm:@giladbarnea/pi-keep-cache-warm
 ```
 
-Requires Pi 1.7 or later. Tested on Pi 1.7 and 1.8.
+Pi 1.7 & 1.8 · zero config.
 
-## The tool
+---
 
-`keep_cache_warm(minutes)`: keep the cache warm until `minutes` from now. The agent calls it in the same turn as setting its reminder, and warming starts when that turn ends, unless it fails or is cancelled. The tool replies in the agent's terms, for example `Keeping the cache warm until 50 min from now (14:32:10). Warming starts when this turn ends, unless it fails or is cancelled.`
+## Warm until the agent's own wake-up
 
-Pi's transcript shows that reply as one line, `● Keep Cache Warm · until 14:32 · 50 min · starts when this turn ends`, and a cancellation as `● Keep Cache Warm · cancelled`. The agent still receives the full sentence.
+Pi's idle warmer guesses: it stops at 30 minutes and skips small contexts. An agent waiting on a reminder or a report knows when it will be back.
 
-The window holds until its deadline. A turn in between, such as a team message or a reminder that wakes the agent, only pauses warming. When that turn ends, warming resumes toward the same deadline from the new last request, unless the turn fails or is cancelled, which closes the window. The new request's own cache read restarts the break-even budget. A custom message stored without starting a turn has no effect. The window closes at the deadline, on a model change, at session shutdown, when the guard fires, when a turn fails or is cancelled, or with `keep_cache_warm(0)`.
+- **One call:** `keep_cache_warm(minutes)`, in the same turn as the reminder. Warming starts when the turn ends; `keep_cache_warm(0)` cancels.
+- **Pi goes first:** Pi's own refreshes count. The extension takes over only once Pi stops.
+- **Wakes don't break it:** a message or reminder in between pauses warming, which then resumes toward the same deadline.
 
-While armed, the extension resends the last request's exact provider payload with `max_tokens: 1`, once per refresh slot (Pi's refresh delay plus 10 s, every 280 s on a 5-minute cache). The prefix is byte for byte the same, so each warm reads it from the cache.
+The transcript shows one line; the agent gets the full sentence:
 
-- **It hands over from Pi.** Pi's own idle warmer goes first. The extension counts each of Pi's refreshes as one of its own: a `cache_warm` record marks a finished refresh, and Pi's `cache_warming_decision` with action `warm` marks one still in flight, since the record only lands when the refresh completes. When a slot passes with neither, Pi has stopped: at its 30-minute idle limit, earlier, or never started because its cost rule declined. The extension then warms, one slot after Pi's last refresh and before the cache entry expires.
-- **The deadline is capped at break-even.** When the next request is certain, a refresh costs about 0.1× the prompt's input price, and a cold resume costs a 1.25× write instead of a 0.1× read. Refreshing pays until the refreshes add up to that difference, `floor(missCost / warmCost)` of them, priced by Pi's own `evaluateCacheWarming`. The budget starts after Pi's free idle warms, and the last refresh's cache lifetime covers the tail. On Anthropic's 5-minute tier the cap is about 55 minutes from the last request when Pi will not warm, and about 81 minutes when it will. Longer requests are capped, and the reply says so.
-- **Guard.** If a warm writes to the cache or reads less than the saved prefix, the cache entry was lost. Warming stops at once, and a visible message in the session reports what the warm read.
-- **Scope.** It only works for models that Pi declares a prompt-cache lifetime for and can replay with a one-token cap. Models with budget-based thinking (for example Claude Haiku 4.5 with thinking on) and OpenAI Codex models are refused, as Pi's own warmer refuses them.
+```text
+● Keep Cache Warm · until 14:32 · 50 min · starts when this turn ends
+```
 
-## Cost visibility
+---
 
-On Pi 1.8, each warm counts in Pi's session cost, as Pi's own refreshes do: the footer and `/session` include it once, as usage of kind `keep_cache_warm`. It never enters the model's context. Pi 1.7 gives extensions no way to add usage, so there Pi's totals leave the warms out.
+## Never costs more than a cold start
 
-On both, each warm is also saved as a `keep-cache-warm` session entry with its full usage, and the footer shows a running total since warming last started or resumed.
+- **Capped at break-even:** refreshes stop once they would cost more than the cold start they prevent, priced by Pi's own cost rule: about 55 minutes on Anthropic's 5-minute cache, 81 when Pi warms too. The reply says when it capped.
+- **Stops on a miss:** if a refresh ever fails to read the whole cached prompt, warming stops at once and the session shows what it read.
+- **Counted in your costs:** on Pi 1.8, every refresh appears in the footer and `/session` totals. On Pi 1.7, which gives extensions no way to add usage, Pi's totals leave them out; each refresh is still saved as a session entry.
+
+---
 
 ## Measured
 
-A proof of concept on Pi 1.5.2, with `anthropic/claude-haiku-5-5` on low thinking and a 2.7k-token prompt:
+Pi 1.5.2, `anthropic/claude-haiku-5-5`, a 2.7k-token prompt, then 50 minutes idle:
 
-| Run | Setup | Request after the gap: cache read / write |
-|---|---|---|
-| Warmed | armed for 50 min, idle 49.9 min | 2,741 / 15 (only the new turn) |
-| Control | no warming, idle 50 min | 0 / 2,418 (cold) |
+| Run | Next request: cache read / write |
+|---|---|
+| Warmed | 2,741 / 15 |
+| Not warmed | 0 / 2,418 (cold) |
 
-- **Warms:** there were 10, one every 280 s. Each read all 2,741 saved tokens from the cache and wrote nothing, at $0.0000281 per warm.
-- **Economics:** at 50 minutes the warms saved $0.000273 and cost $0.000281, which is break-even, as the cap predicts.
-- **Guard:** a run whose process was suspended past the cache lifetime made one late warm, which read only 1,651 of 2,741 tokens. The guard stopped warming and reported the numbers.
-- **Codex:** on `openai-codex/gpt-6-luna`, with no warming, the cache survived 50 minutes idle and was gone after 75. Codex models do not need this extension for gaps under 50 minutes.
+- **10 refreshes**, one every 280 s, each reading all 2,741 tokens and writing none, at $0.0000281 each.
+- **Break-even, as predicted:** at 50 minutes they cost $0.000281 and saved $0.000273.
+- **Codex needs none of this** under 50 minutes: on `openai-codex/gpt-6-luna`, the cache survived 50 minutes idle unwarmed, and was gone after 75.
+
+---
+
+## Under the hood
+
+- **Each refresh** resends the last request's exact provider payload with `max_tokens: 1`, so the prefix matches byte for byte. It runs once per slot: Pi's refresh delay plus 10 s.
+- **The window closes** at the deadline, on a model change, at shutdown, when a turn fails or is cancelled, on a cache miss, or with `keep_cache_warm(0)`.
+- **Supported models** are those Pi declares a cache lifetime for and can replay with a one-token cap. Budget-based thinking (such as Claude Haiku 4.5 with thinking on) and OpenAI Codex are refused, as Pi's own warmer refuses them.
+
+### Works well with
+
+- [`@giladbarnea/pi-custom-footer`](https://github.com/giladbarnea/custom-footer): a live `warm for` countdown that extends while warming is armed.
+- [`@giladbarnea/pi-simple-team`](https://github.com/giladbarnea/pi-simple-team): teams whose agents wait on each other's messages.
+- [`@giladbarnea/pi-wake`](https://github.com/giladbarnea/pi-wake): `schedule_wake` or `wake_when` sets the wake-up; `keep_cache_warm` keeps the cache warm until it.
+
+---
 
 ## Development
 
-```bash
+```sh
 npm install
 npm test
 ```
 
-The tests cover the scheduling and the economics, and drive the extension against a fake Pi with mocked timers, including a Pi refresh that is still in flight.
-
-## License
-
-MIT
+Tests cover the scheduling and the economics, and drive the extension against a fake Pi with mocked timers, including a Pi refresh still in flight.
