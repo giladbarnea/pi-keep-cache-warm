@@ -9,7 +9,7 @@ import {
   type Usage,
 } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
-import { type Component, Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { type Component, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { breakEvenDeadline, nextStep, readWholePrefix } from "./schedule.ts";
 
@@ -63,18 +63,50 @@ class ReceiptLine implements Component {
   }
 }
 
-/** One line per result: armed, cancelled, or the label beside the full text of an error or a text this renderer does not know. */
-function renderReceipt(text: string, isError: boolean, theme: Theme): Component {
+/** Rows rendered once per width: clipped with "…" while collapsed, wrapped when expanded. */
+class Rows implements Component {
+  private readonly rows: string[];
+  private readonly wrap: boolean;
+  private cachedWidth: number | undefined;
+  private cachedLines: string[] = [];
+
+  constructor(rows: string[], wrap: boolean) {
+    this.rows = rows;
+    this.wrap = wrap;
+  }
+
+  render(width: number): string[] {
+    if (width !== this.cachedWidth) {
+      this.cachedWidth = width;
+      this.cachedLines = this.wrap ? this.rows.flatMap((row) => wrapTextWithAnsi(row, width)) : this.rows.map((row) => truncateToWidth(row, width, "…"));
+    }
+    return this.cachedLines;
+  }
+
+  invalidate(): void {
+    this.cachedWidth = undefined;
+  }
+}
+
+/** An error: the red label and its first line; the rest only when expanded, wrapped then so nothing is cut. */
+function errorRows(theme: Theme, text: string, expanded: boolean): Component {
+  const [first, ...rest] = text.split("\n");
+  const head = `${label(theme, "error")}${theme.fg("dim", " · ")}${theme.fg("error", first!)}`;
+  return new Rows([head, ...(expanded ? rest.map((line) => `  ${theme.fg("error", line)}`) : [])], expanded);
+}
+
+/** One line per result: armed, cancelled, or the label beside the full text of a text this renderer does not know. */
+function renderReceipt(text: string, theme: Theme): Component {
   const dot = theme.fg("dim", " · ");
-  const armed = isError ? null : ARMED_SENTENCE.exec(text);
+  const armed = ARMED_SENTENCE.exec(text);
   if (armed) {
     const [, grantedMinutes, time, requestedMinutes, hint] = armed;
     const capped = requestedMinutes ? [theme.fg("warning", `capped from ${requestedMinutes}${NO_BREAK}min: past that, a cold restart is cheaper`)] : [];
     const essential = [label(theme, "accent"), `${theme.fg("text", "until ")}${theme.bold(shortTime(time!))}`, theme.fg("success", `${grantedMinutes}${NO_BREAK}min`), ...capped].join(dot);
     return new ReceiptLine(hint ? [`${essential}${dot}${theme.fg("dim", "starts when this turn ends")}`, essential] : [essential]);
   }
-  if (!isError && text === CANCELLED_SENTENCE) return new ReceiptLine([`${label(theme, "muted")}${dot}${theme.fg("muted", "cancelled")}`]);
-  return new Text(`${label(theme, isError ? "error" : "muted")}${dot}${theme.fg(isError ? "error" : "toolOutput", text)}`, 0, 0);
+  if (text === CANCELLED_SENTENCE) return new ReceiptLine([`${label(theme, "muted")}${dot}${theme.fg("muted", "cancelled")}`]);
+  return new Text(`${label(theme, "muted")}${dot}${theme.fg("toolOutput", text)}`, 0, 0);
 }
 
 /** The last real session request: its exact provider payload, what it cached, and whether it ended in an error or abort. */
@@ -305,8 +337,10 @@ export default function keepCacheWarm(pi: ExtensionAPI): void {
       },
       renderShell: "self",
       renderCall: (_arguments, theme, context) => new Text(context.executionStarted && context.isPartial ? label(theme, "warning") : "", 0, 0),
-      renderResult: (result, _options, theme, context) =>
-        renderReceipt(result.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n"), context.isError, theme),
+      renderResult: (result, options, theme, context) => {
+        const text = result.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+        return context.isError ? errorRows(theme, text, options.expanded) : renderReceipt(text, theme);
+      },
     }),
   );
 }
