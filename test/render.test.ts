@@ -49,10 +49,11 @@ const plain = (line: string) => line.replace(/\x1b\[[0-9;:]*m/g, "").replaceAll(
 const textResult = (text: string, isError = false): Result => ({ content: [{ type: "text", text }], isError });
 
 /** Renders the tool through Pi's own tool-execution component, as the transcript does. */
-function renderTool({ result, executionStarted = true, width = 110 }: { result?: Result; executionStarted?: boolean; width?: number }): string[] {
+function renderTool({ result, executionStarted = true, width = 110, expanded = false }: { result?: Result; executionStarted?: boolean; width?: number; expanded?: boolean }): string[] {
   const component = new ToolExecutionComponent("keep_cache_warm", "warm-1", { minutes: 50 }, {}, tool, { requestRender() {} } as any, "/");
   if (executionStarted) component.markExecutionStarted();
   if (result) component.updateResult(result, false);
+  component.setExpanded(expanded);
   return component.render(width);
 }
 
@@ -98,14 +99,26 @@ test("narrow widths wrap instead of dropping anything but the hint", () => {
   assert.equal(renderTool({ result: textResult(ARMED), width: 72 }).length, 2);
 });
 
-test("an error shows the label and the full error text in the error color, wrapped", () => {
-  const lines = renderTool({ result: textResult("Pi declares no prompt cache lifetime for openai-codex/gpt-6-astra.", true) });
-  assert.deepEqual(lines.map(plain), ["", "● Keep Cache Warm · Pi declares no prompt cache lifetime for openai-codex/gpt-6-astra."]);
-  assert.ok(lines[1]!.startsWith(theme.fg("error", "● ")));
+test("an error shows the red label and its first line collapsed, every line expanded, at any width", () => {
   const validation = 'Validation failed for tool "keep_cache_warm":\n  - minutes: must be >= 0';
-  const wrapped = renderTool({ result: textResult(validation, true), width: 40 }).map(plain);
-  assert.ok(wrapped.every((line) => visibleWidth(line) <= 40), JSON.stringify(wrapped));
-  assert.match(wrapped.join(" ").replace(/\s+/g, " "), /Keep Cache Warm · Validation failed for tool "keep_cache_warm": - minutes: must be >= 0/);
+  const head = '● Keep Cache Warm · Validation failed for tool "keep_cache_warm":';
+  assert.deepEqual(renderTool({ result: textResult(validation, true) }).map(plain), ["", head]);
+  assert.deepEqual(renderTool({ result: textResult(validation, true), expanded: true }).map(plain), ["", head, "    - minutes: must be >= 0"]);
+  assert.deepEqual(renderTool({ result: textResult(validation, true), width: 40 }).map(plain), ["", "● Keep Cache Warm · Validation failed f…"], "collapsed clips the first line to one row");
+  const wrapped = renderTool({ result: textResult(validation, true), width: 40, expanded: true }).slice(1).map(plain);
+  assert.ok(wrapped.every((line) => visibleWidth(line) <= 40 && !line.includes("…")), `expanded wraps instead of clipping: ${JSON.stringify(wrapped)}`);
+  assert.equal(wrapped.join(" ").replace(/\s+/g, " "), `${head} - minutes: must be >= 0`, "expanded shows every word");
+  const oneLine = textResult("Pi declares no prompt cache lifetime for openai-codex/gpt-6-astra.", true);
+  const single = renderTool({ result: oneLine }).map(plain);
+  assert.deepEqual(single, ["", "● Keep Cache Warm · Pi declares no prompt cache lifetime for openai-codex/gpt-6-astra."]);
+  assert.deepEqual(renderTool({ result: oneLine, expanded: true }).map(plain), single, "a one-line error is not repeated when expanded");
+});
+
+test("an error's colors: the bullet and every line of its text in error, the name in text, a dim separator", () => {
+  const [collapsed, expanded] = [false, true].map((expanded) => renderTool({ result: textResult("first line\nsecond line", true), expanded }));
+  const head = `${theme.fg("error", "● ")}${theme.fg("text", theme.bold("Keep Cache Warm"))}${theme.fg("dim", " · ")}${theme.fg("error", "first line")}`;
+  assert.deepEqual(collapsed, ["", head]);
+  assert.deepEqual(expanded, ["", head, `  ${theme.fg("error", "second line")}`]);
 });
 
 test("text the renderer does not recognize is shown in full, never as an armed receipt", () => {
