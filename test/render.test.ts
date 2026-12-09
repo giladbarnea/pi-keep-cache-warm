@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { initTheme, type Theme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { CustomMessageComponent, initTheme, type Theme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { Text, visibleWidth } from "@earendil-works/pi-tui";
 import keepCacheWarm from "../index.ts";
 
@@ -24,6 +24,7 @@ const model = {
 };
 
 let tool: any;
+const messageRenderers = new Map<string, any>();
 /** The theme Pi hands to renderers, captured through a probe tool. */
 let theme: Theme;
 const handlers = new Map<string, Function>();
@@ -36,6 +37,7 @@ before(() => {
   const pi: any = {
     on: (event: string, handler: Function) => handlers.set(event, handler),
     registerTool: (definition: unknown) => (tool = definition),
+    registerMessageRenderer: (customType: string, renderer: unknown) => messageRenderers.set(customType, renderer),
     appendEntry() {},
     getSettings: () => ({}),
   };
@@ -126,6 +128,77 @@ test("text the renderer does not recognize is shown in full, never as an armed r
   const lines = renderTool({ result: textResult(text) });
   assert.deepEqual(lines.map(plain), ["", `● Keep Cache Warm · ${text}`]);
   assert.ok(!lines[1]!.startsWith(theme.fg("accent", "● ")));
+});
+
+/** The guard stops the extension sends: the cache was lost, and a warm failed with a two-line provider error. */
+const LOST =
+  "keep_cache_warm stopped: warm 3 did not read the prefix from the cache: read 0 of 182344 tokens, wrote 182344. The cache entry was lost; warming further would pay for writes.";
+const FAILED = 'keep_cache_warm stopped: warm 2 failed: 529 overloaded_error\n{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}';
+const guardStop = (content: unknown) => ({ role: "custom", customType: "keep-cache-warm", content, display: true, timestamp: 0 });
+
+/** Renders a custom message through Pi's own custom-message component with the renderer the extension registered, as the transcript does. */
+function renderMessage(content: unknown, { width = 110, expanded = false }: { width?: number; expanded?: boolean } = {}): string[] {
+  const component = new CustomMessageComponent(guardStop(content) as any, messageRenderers.get("keep-cache-warm"));
+  component.setExpanded(expanded);
+  return component.render(width);
+}
+
+test("a lost-cache guard stop shows the red label and 'stopped:' clipped to one row collapsed, every word expanded", () => {
+  assert.deepEqual(renderMessage(LOST).map(plain), ["", "● Keep Cache Warm · stopped: warm 3 did not read the prefix from the cache: read 0 of 182344 tokens, wrote 18…"]);
+  assert.deepEqual(renderMessage(LOST, { width: 46 }).map(plain), ["", "● Keep Cache Warm · stopped: warm 3 did not r…"]);
+  for (const width of [110, 46]) {
+    const expanded = renderMessage(LOST, { width, expanded: true }).slice(1).map(plain);
+    assert.ok(expanded.length > 1 && expanded.every((line) => visibleWidth(line) <= width && !line.includes("…")), `width ${width} wraps instead of clipping: ${JSON.stringify(expanded)}`);
+    assert.equal(expanded.join(" ").replace(/\s+/g, " "), `● Keep Cache Warm · stopped: ${LOST.slice("keep_cache_warm stopped: ".length)}`, `width ${width} shows every word`);
+  }
+});
+
+test("a failed-warm guard stop shows its first line collapsed and the second line indented under it expanded", () => {
+  const head = "● Keep Cache Warm · stopped: warm 2 failed: 529 overloaded_error";
+  assert.deepEqual(renderMessage(FAILED).map(plain), ["", head]);
+  assert.deepEqual(renderMessage(FAILED, { expanded: true }).map(plain), ["", head, '  {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}']);
+  const phone = [
+    "",
+    "● Keep Cache Warm · stopped: warm 2 failed:",
+    "529 overloaded_error",
+    '  {"type":"error","error":{"type":"overloaded_',
+    '  error","message":"Overloaded"}}',
+  ];
+  assert.deepEqual(renderMessage(FAILED, { width: 46, expanded: true }).map(plain), phone, "the second line wraps under a hanging indent, with no blank row");
+  const toolError = renderTool({ result: textResult(FAILED.slice("keep_cache_warm ".length), true), width: 46, expanded: true }).map(plain);
+  assert.deepEqual(toolError.slice(3), phone.slice(3), "a tool error's later lines wrap the same way");
+});
+
+test("a one-line guard stop that fits is not repeated when expanded", () => {
+  const collapsed = renderMessage(LOST, { width: 200 });
+  assert.deepEqual(collapsed.map(plain), ["", `● Keep Cache Warm · stopped: ${LOST.slice("keep_cache_warm stopped: ".length)}`]);
+  assert.deepEqual(renderMessage(LOST, { width: 200, expanded: true }), collapsed);
+});
+
+test("a guard stop's colors match the tool error: the bullet and every line in error, the name in text, a dim separator", () => {
+  const head = `${theme.fg("error", "● ")}${theme.fg("text", theme.bold("Keep Cache Warm"))}${theme.fg("dim", " · ")}${theme.fg("error", "stopped: warm 2 failed: 529 overloaded_error")}`;
+  assert.deepEqual(renderMessage(FAILED), ["", head]);
+  assert.deepEqual(renderMessage(FAILED, { expanded: true }), ["", head, `  ${theme.fg("error", '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}')}`]);
+  const toolError = renderTool({ result: textResult(FAILED.slice("keep_cache_warm ".length), true), expanded: true });
+  assert.deepEqual(renderMessage(FAILED, { expanded: true }), toolError, "the same rows as a tool error with the same text");
+});
+
+test("rendering leaves the message the agent receives untouched", () => {
+  const message = Object.freeze(guardStop(FAILED));
+  const before = JSON.stringify(message);
+  for (const expanded of [false, true]) messageRenderers.get("keep-cache-warm")(message, { expanded }, theme).render(110);
+  assert.equal(JSON.stringify(message), before);
+  assert.equal(message.content, FAILED);
+});
+
+test("a malformed or unrecognized keep-cache-warm message falls back to Pi's default box, never throws", () => {
+  const renderer = messageRenderers.get("keep-cache-warm");
+  const malformed = [undefined, null, 42, [{ type: "text", text: LOST }], "", "keep_cache_warm stopped:", "warming stopped for an older reason"];
+  for (const content of malformed) {
+    assert.equal(renderer(guardStop(content), { expanded: false }, theme), undefined, `content ${JSON.stringify(content)}`);
+  }
+  const fallback = renderMessage([{ type: "text", text: "an older stop" }]).map(plain);
+  assert.ok(fallback.some((line) => line.includes("[keep-cache-warm]")) && fallback.some((line) => line.includes("an older stop")), JSON.stringify(fallback));
 });
 
 test("a running call shows only the label in the warning color, and nothing before execution starts", () => {
