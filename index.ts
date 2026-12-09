@@ -22,6 +22,8 @@ const MINUTE = 60_000;
 const ARMED_SENTENCE =
   /^Keeping the cache warm until (\d+) min from now \(([^)]+)\)(?:, not (\d+): past that, a cold restart is cheaper than keeping it warm)?\.( Warming starts when this turn ends, unless it fails or is cancelled\.)?$/;
 const CANCELLED_SENTENCE = "Cache warming cancelled.";
+/** How every guard-stop message the agent receives begins. */
+const GUARD_STOP = "keep_cache_warm stopped: ";
 
 function label(theme: Theme, bulletColor: ThemeColor): string {
   return `${theme.fg(bulletColor, "● ")}${theme.fg("text", theme.bold("Keep Cache Warm"))}`;
@@ -63,22 +65,27 @@ class ReceiptLine implements Component {
   }
 }
 
-/** Rows rendered once per width: clipped with "…" while collapsed, wrapped when expanded. */
+/** A head row and indented rows, rendered once per width: only the head, clipped with "…", while collapsed; all wrapped when expanded, the indented rows under a hanging indent. */
 class Rows implements Component {
-  private readonly rows: string[];
-  private readonly wrap: boolean;
+  private readonly head: string;
+  private readonly indented: string[];
+  private readonly expanded: boolean;
   private cachedWidth: number | undefined;
   private cachedLines: string[] = [];
 
-  constructor(rows: string[], wrap: boolean) {
-    this.rows = rows;
-    this.wrap = wrap;
+  constructor(head: string, indented: string[], expanded: boolean) {
+    this.head = head;
+    this.indented = indented;
+    this.expanded = expanded;
   }
 
   render(width: number): string[] {
     if (width !== this.cachedWidth) {
       this.cachedWidth = width;
-      this.cachedLines = this.wrap ? this.rows.flatMap((row) => wrapTextWithAnsi(row, width)) : this.rows.map((row) => truncateToWidth(row, width, "…"));
+      const indent = " ".repeat(Math.min(2, width - 1));
+      this.cachedLines = this.expanded
+        ? [...wrapTextWithAnsi(this.head, width), ...this.indented.flatMap((row) => wrapTextWithAnsi(row, width - indent.length).map((part) => `${indent}${part}`))]
+        : [truncateToWidth(this.head, width, "…")];
     }
     return this.cachedLines;
   }
@@ -92,7 +99,13 @@ class Rows implements Component {
 function errorRows(theme: Theme, text: string, expanded: boolean): Component {
   const [first, ...rest] = text.split("\n");
   const head = `${label(theme, "error")}${theme.fg("dim", " · ")}${theme.fg("error", first!)}`;
-  return new Rows([head, ...(expanded ? rest.map((line) => `  ${theme.fg("error", line)}`) : [])], expanded);
+  return new Rows(head, rest.map((line) => theme.fg("error", line)), expanded);
+}
+
+/** The guard stop in the error look, display-only; undefined (Pi's default box) for content this renderer does not know. */
+function guardStopRows(content: unknown, expanded: boolean, theme: Theme): Component | undefined {
+  if (typeof content !== "string" || !content.startsWith(GUARD_STOP)) return undefined;
+  return errorRows(theme, `stopped: ${content.slice(GUARD_STOP.length)}`, expanded);
 }
 
 /** One line per result: armed, cancelled, or the label beside the full text of a text this renderer does not know. */
@@ -124,6 +137,7 @@ type Armed = SavedRequest & {
 };
 
 export default function keepCacheWarm(pi: ExtensionAPI): void {
+  pi.registerMessageRenderer(ENTRY_TYPE, (message, options, theme) => guardStopRows(message.content, options.expanded, theme));
   let lastPayload: { payload: Record<string, unknown>; model: Model<any>; sentAt: number } | undefined;
   let lastRequest: SavedRequest | undefined;
   /** Set by the tool during a turn and applied when the turn settles: a new deadline, or null to cancel. */
@@ -195,7 +209,7 @@ export default function keepCacheWarm(pi: ExtensionAPI): void {
 
   function fail(ctx: ExtensionContext, text: string): void {
     disarm(ctx, "guard");
-    pi.sendMessage({ customType: ENTRY_TYPE, content: `keep_cache_warm stopped: ${text}`, display: true });
+    pi.sendMessage({ customType: ENTRY_TYPE, content: `${GUARD_STOP}${text}`, display: true });
   }
 
   function piWarmTimes(ctx: ExtensionContext, after: number): number[] {

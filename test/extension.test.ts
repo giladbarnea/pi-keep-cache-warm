@@ -33,6 +33,7 @@ function harness(prefixTokens: number, warmRead = prefixTokens, model: any = ant
   const pi: any = {
     on: (event: string, handler: Function) => handlers.set(event, handler),
     registerTool: (definition: any) => (tool = definition),
+    registerMessageRenderer() {},
     appendEntry: (customType: string, data: any) => entries.push({ customType, data }),
     appendUsage: variant.withoutAppendUsage ? undefined : (record: unknown) => usageRecords.push(record),
     sendMessage: (message: any) => entries.push({ customType: "message", data: message }),
@@ -197,6 +198,28 @@ test("a warm that does not read the whole prefix stops warming and says so", asy
   assert.match(message?.data.content, /did not read the prefix from the cache: read 1651 of 3000 tokens, wrote 1349/);
   await advance(10 * MINUTE);
   assert.equal(run.warms.length, 1);
+});
+
+test("the guard-stop messages the agent receives, byte for byte: a lost cache and a failed warm with a two-line error", async () => {
+  const lost = harness(3_000, 1_651);
+  await lost.arm(40);
+  await advance(281_000);
+  const twoLineError = '529 overloaded_error\n{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}';
+  const failed = harness(3_000, 3_000, anthropicStyleModel, { warmError: twoLineError });
+  await failed.arm(40);
+  await advance(281_000);
+  const sent = [lost, failed].map((run) => run.entries.filter((entry) => entry.customType === "message").map((entry) => entry.data));
+  assert.deepEqual(sent, [
+    [
+      {
+        customType: "keep-cache-warm",
+        content:
+          "keep_cache_warm stopped: warm 1 did not read the prefix from the cache: read 1651 of 3000 tokens, wrote 1349. The cache entry was lost; warming further would pay for writes.",
+        display: true,
+      },
+    ],
+    [{ customType: "keep-cache-warm", content: `keep_cache_warm stopped: warm 1 failed: ${twoLineError}`, display: true }],
+  ]);
 });
 
 test("each warm adds its whole usage to Pi's session totals as keep_cache_warm, under the model that answered", async () => {
