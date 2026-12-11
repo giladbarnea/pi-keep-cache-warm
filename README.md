@@ -34,6 +34,7 @@ Pi's idle warmer guesses: it stops at 30 minutes and skips small contexts. An ag
 - **One call:** `keep_cache_warm(minutes)`, in the same turn as the reminder. Warming starts when the turn ends; `keep_cache_warm(0)` cancels.
 - **Pi goes first:** Pi's own refreshes count. The extension takes over only once Pi stops.
 - **Wakes don't break it:** a message or reminder in between pauses warming, which then resumes toward the same deadline.
+- Warming survives a restart of Pi: a resumed session picks up its open window.
 
 The transcript shows one line; the agent gets the full sentence:
 
