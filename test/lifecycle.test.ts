@@ -475,3 +475,57 @@ test("a restored window whose first turn fails before any request closes quietly
   assert.equal(run.entries().at(-1)?.reason, "turn failed");
   assert.deepEqual(run.messages(), [], "no warning in the conversation");
 });
+
+test("a fork of a session with an open window does not take the window over", async (t) => {
+  const before = await armedThenWarmed();
+  t.after(() => before.session.dispose());
+  const [header, ...entries] = before.saved();
+  const forked = [{ ...header, id: "forked-session", parentSession: "parent.jsonl" } as FileEntry, ...entries];
+  const run = await world([{ text: "Briefed." }], { entries: forked, cache: before.cache });
+  t.after(() => run.session.dispose());
+  assert.equal(run.session.sessionManager.getSessionId(), "forked-session");
+  const wakeAt = Date.now();
+  await until(run.wake());
+  await advance(10 * MINUTE);
+  assert.ok(!run.entries().some((entry) => entry.kind === "resume"), "the parent's window stays the parent's");
+  assert.deepEqual(warmsAfter(run.requests, wakeAt), []);
+});
+
+test("a window re-armed before the exit resumes toward the latest window", async (t) => {
+  const before = await world([...ARM, { tool: "keep_cache_warm", arguments: { minutes: 20 } }, { text: "Waiting again." }]);
+  t.after(() => before.session.dispose());
+  await before.arm();
+  await advance(6 * MINUTE);
+  await until(before.wake());
+  const arms = before.entries().filter((entry) => entry.kind === "arm");
+  assert.equal(arms.length, 2);
+  assert.notEqual(arms[0].window, arms[1].window);
+  const saved = before.saved();
+  crash();
+  const run = await world([{ text: "Done." }], { entries: saved, cache: before.cache });
+  t.after(() => run.session.dispose());
+  await until(run.wake());
+  assert.equal(run.entries().at(-1)?.kind, "resume");
+  assert.equal(run.entries().at(-1)?.window, arms[1].window, "the latest window, not the first");
+});
+
+test("a crash during the wake turn leaves the window open: the new process resumes it after its first turn", async (t) => {
+  const before = await world([...ARM, "hang"]);
+  t.after(() => before.session.dispose());
+  await before.arm();
+  await advance(6 * MINUTE);
+  void before.wake();
+  await advance(2_000);
+  assert.equal(before.entries().at(-1)?.kind, "pause", "the wake turn is running");
+  const saved = before.saved();
+  await before.session.abort(); // settles the dead process's turn now, not after the test; `saved` is already taken
+  crash();
+  const run = await world([{ text: "Done." }], { entries: saved, cache: before.cache });
+  t.after(() => run.session.dispose());
+  const wakeAt = Date.now();
+  await until(run.wake());
+  await advance(5 * MINUTE);
+  const arm = run.entries().find((entry) => entry.kind === "arm")!;
+  assert.equal(run.entries().findLast((entry) => entry.kind === "resume")?.window, arm.window);
+  assert.equal(warmsAfter(run.requests, wakeAt).length, 1);
+});

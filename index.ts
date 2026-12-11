@@ -129,20 +129,24 @@ type SavedRequest = { payload: Record<string, unknown>; model: Model<any>; sentA
 const modelKey = (model: Model<any>) => `${model.provider}/${model.id}`;
 
 /**
- * The window a previous runtime left open on this branch: its last entry is an `arm`, `resume`, `warm` or `pause`,
- * or a `stop` that only the session's shutdown wrote. Entries that record no window or model leave nothing to restore.
+ * The window a previous runtime of this same session left open on this branch: its last entry is an `arm`, `resume`,
+ * `warm` or `pause` (a turn the runtime never settled), or a `stop` that only the session's shutdown wrote. A fork copies
+ * the entries under a new session id, and its parent's wake is not its own, so a window started under another id (or
+ * recording no window, model or session, as entries from 0.1.4 and earlier) leaves nothing to restore.
  *
  * @example
- * openWindow([{ kind: "arm", window: "2026-12-11T10:00:00.000Z", model: "anthropic/claude-haiku-4-5" }, { kind: "stop", reason: "session shutdown" }])
+ * openWindow([{ kind: "arm", window: "2026-12-11T10:00:00.000Z", model: "anthropic/claude-haiku-4-5", session: "a" }, { kind: "stop", reason: "session shutdown" }], "a")
  * // { deadline: 1796983200000, model: "anthropic/claude-haiku-4-5" }
- * openWindow([{ kind: "arm", window: "2026-12-11T10:00:00.000Z", model: "anthropic/claude-haiku-4-5" }, { kind: "stop", reason: "cancelled" }])
+ * openWindow([{ kind: "arm", window: "2026-12-11T10:00:00.000Z", model: "anthropic/claude-haiku-4-5", session: "a" }, { kind: "pause" }], "fork")
+ * // undefined
+ * openWindow([{ kind: "arm", window: "2026-12-11T10:00:00.000Z", model: "anthropic/claude-haiku-4-5", session: "a" }, { kind: "stop", reason: "cancelled" }], "a")
  * // undefined
  */
-function openWindow(entries: Record<string, unknown>[]): { deadline: number; model: string } | undefined {
+function openWindow(entries: Record<string, unknown>[], sessionId: string): { deadline: number; model: string } | undefined {
   const last = entries.at(-1);
   if (!last || (last.kind === "stop" && last.reason !== "session shutdown")) return undefined;
   const started = entries.findLast((entry) => entry.kind === "arm" || entry.kind === "resume");
-  if (typeof started?.window !== "string" || typeof started.model !== "string") return undefined;
+  if (started?.session !== sessionId || typeof started.window !== "string" || typeof started.model !== "string") return undefined;
   return { deadline: Date.parse(started.window), model: started.model };
 }
 
@@ -228,6 +232,7 @@ export default function keepCacheWarm(pi: ExtensionAPI): void {
       deadline: new Date(deadline).toISOString(),
       window: new Date(windowDeadline!).toISOString(),
       model: modelKey(request.model),
+      session: ctx.sessionManager.getSessionId(),
       prefixTokens: request.prefixTokens,
     });
     status(ctx, `keeping cache warm until ${new Date(deadline).toLocaleTimeString()}`);
@@ -319,12 +324,13 @@ export default function keepCacheWarm(pi: ExtensionAPI): void {
     if (pause()) pi.appendEntry(ENTRY_TYPE, { kind: "pause", reason: "turn started" });
   });
   pi.on("model_select", (_event, ctx) => disarm(ctx, "model changed"));
-  /** A new runtime on this session (a restart, `--session`, `/reload`) takes over the window a previous one left open; the next turn's settle resumes it. */
+  /** A new runtime on this same session (a restart, `--session`, `/reload`; not a fork) takes over the window a previous one left open; the next turn's settle resumes it. */
   pi.on("session_start", (_event, ctx) => {
     const window = openWindow(
       ctx.sessionManager
         .getBranch()
         .flatMap((entry) => (entry.type === "custom" && entry.customType === ENTRY_TYPE ? [entry.data as Record<string, unknown>] : [])),
+      ctx.sessionManager.getSessionId(),
     );
     if (!window) return;
     windowDeadline = window.deadline;
