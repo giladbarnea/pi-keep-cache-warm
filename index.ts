@@ -125,6 +125,27 @@ function renderReceipt(text: string, theme: Theme): Component {
 /** The last real session request: its exact provider payload, what it cached, and whether it ended in an error or abort. */
 type SavedRequest = { payload: Record<string, unknown>; model: Model<any>; sentAt: number; prefixTokens: number; failed: boolean };
 
+/** The provider and model id an `arm` or `resume` entry records, compared with the model a new runtime starts on. */
+const modelKey = (model: Model<any>) => `${model.provider}/${model.id}`;
+
+/**
+ * The window a previous runtime left open on this branch: its last entry is an `arm`, `resume`, `warm` or `pause`,
+ * or a `stop` that only the session's shutdown wrote. Entries that record no window or model leave nothing to restore.
+ *
+ * @example
+ * openWindow([{ kind: "arm", window: "2026-12-11T10:00:00.000Z", model: "anthropic/claude-haiku-4-5" }, { kind: "stop", reason: "session shutdown" }])
+ * // { deadline: 1796983200000, model: "anthropic/claude-haiku-4-5" }
+ * openWindow([{ kind: "arm", window: "2026-12-11T10:00:00.000Z", model: "anthropic/claude-haiku-4-5" }, { kind: "stop", reason: "cancelled" }])
+ * // undefined
+ */
+function openWindow(entries: Record<string, unknown>[]): { deadline: number; model: string } | undefined {
+  const last = entries.at(-1);
+  if (!last || (last.kind === "stop" && last.reason !== "session shutdown")) return undefined;
+  const started = entries.findLast((entry) => entry.kind === "arm" || entry.kind === "resume");
+  if (typeof started?.window !== "string" || typeof started.model !== "string") return undefined;
+  return { deadline: Date.parse(started.window), model: started.model };
+}
+
 type Armed = SavedRequest & {
   deadline: number;
   ttlMs: number;
@@ -202,7 +223,13 @@ export default function keepCacheWarm(pi: ExtensionAPI): void {
       cost: 0,
     };
     piWarmDecisionTimes = [];
-    pi.appendEntry(ENTRY_TYPE, { kind, deadline: new Date(deadline).toISOString(), prefixTokens: request.prefixTokens });
+    pi.appendEntry(ENTRY_TYPE, {
+      kind,
+      deadline: new Date(deadline).toISOString(),
+      window: new Date(windowDeadline!).toISOString(),
+      model: modelKey(request.model),
+      prefixTokens: request.prefixTokens,
+    });
     status(ctx, `keeping cache warm until ${new Date(deadline).toLocaleTimeString()}`);
     void tick(ctx, armed);
   }
@@ -292,6 +319,18 @@ export default function keepCacheWarm(pi: ExtensionAPI): void {
     if (pause()) pi.appendEntry(ENTRY_TYPE, { kind: "pause", reason: "turn started" });
   });
   pi.on("model_select", (_event, ctx) => disarm(ctx, "model changed"));
+  /** A new runtime on this session (a restart, `--session`, `/reload`) takes over the window a previous one left open; the next turn's settle resumes it. */
+  pi.on("session_start", (_event, ctx) => {
+    const window = openWindow(
+      ctx.sessionManager
+        .getBranch()
+        .flatMap((entry) => (entry.type === "custom" && entry.customType === ENTRY_TYPE ? [entry.data as Record<string, unknown>] : [])),
+    );
+    if (!window) return;
+    windowDeadline = window.deadline;
+    if (!ctx.model || modelKey(ctx.model) !== window.model) return disarm(ctx, "model changed");
+    if (Date.now() >= window.deadline) return disarm(ctx, "deadline passed while closed");
+  });
   pi.on("session_shutdown", (_event, ctx) => disarm(ctx, "session shutdown"));
 
   pi.on("agent_settled", (event, ctx) => {
@@ -300,7 +339,7 @@ export default function keepCacheWarm(pi: ExtensionAPI): void {
     if (pending === null) return disarm(ctx, "cancelled");
     if (pending === undefined && windowDeadline === undefined) return;
     if (event.aborted) return disarm(ctx, "turn aborted");
-    if (lastRequest!.failed) return disarm(ctx, "turn failed");
+    if (!lastRequest || lastRequest.failed) return disarm(ctx, "turn failed");
     if (pending !== undefined) {
       pause();
       windowDeadline = pending;
