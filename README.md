@@ -7,7 +7,7 @@
 [![Pi extension](https://shieldcn.dev/badge/pi-extension.svg?variant=secondary)](https://github.com/earendil-works/pi)
 [![npm version](https://shieldcn.dev/npm/%40giladbarnea%2Fpi-keep-cache-warm.svg?variant=secondary)](https://www.npmjs.com/package/@giladbarnea/pi-keep-cache-warm)
 [![CI tests](https://shieldcn.dev/github/ci/giladbarnea/pi-keep-cache-warm.svg?workflow=test.yml&branch=main&variant=secondary)](https://github.com/giladbarnea/pi-keep-cache-warm/actions/workflows/test.yml)
-[![Pi 1.7 and 1.8](https://shieldcn.dev/badge/Pi-1.7_%7C_1.8.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![Pi 1.10 and 1.11](https://shieldcn.dev/badge/Pi-1.10_%7C_1.11.svg?variant=secondary)](https://github.com/earendil-works/pi)
 [![TypeScript](https://shieldcn.dev/badge/typescript.svg?logo=typescript&variant=secondary)](https://www.typescriptlang.org/)
 [![MIT license](https://shieldcn.dev/github/license/giladbarnea/pi-keep-cache-warm.svg?variant=secondary)](https://github.com/giladbarnea/pi-keep-cache-warm/blob/main/LICENSE)
 
@@ -23,7 +23,7 @@ Pi stops warming the cache after 30 idle minutes. Your agent knows when it will 
 pi install npm:@giladbarnea/pi-keep-cache-warm
 ```
 
-Pi 1.7 & 1.8 · zero config.
+Pi 1.10 & 1.11 · zero config.
 
 ---
 
@@ -48,7 +48,7 @@ The transcript shows one line; the agent gets the full sentence:
 
 - **Capped at break-even:** refreshes stop once they would cost more than the cold start they prevent, priced by Pi's own cost rule: about 55 minutes on Anthropic's 5-minute cache, 81 when Pi warms too. The reply says when it capped.
 - **Stops on a miss:** if a refresh ever fails to read the whole cached prompt, warming stops at once and the session shows what it read.
-- **Counted in your costs:** on Pi 1.8, every refresh appears in the footer and `/session` totals. On Pi 1.7, which gives extensions no way to add usage, Pi's totals leave them out; each refresh is still saved as a session entry.
+- **Counted in your costs:** every refresh appears in the footer and `/session` totals.
 
 ---
 

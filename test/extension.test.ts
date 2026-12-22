@@ -19,10 +19,10 @@ const anthropicStyleModel = {
   maxTokens: 128_000,
 };
 
-/** How the fake Pi differs from the default: Pi 1.7 has no `appendUsage`; a failing provider answers each warm with an error. */
-type Variant = { withoutAppendUsage?: boolean; warmError?: string };
+/** How the fake Pi differs from the default: a failing provider answers each warm with an error. */
+type Variant = { warmError?: string };
 
-/** Loads the extension against a fake Pi (1.8 shape by default) and drives one real request, a tool call, and the settle. */
+/** Loads the extension against a fake Pi and drives one real request, a tool call, and the settle. */
 function harness(prefixTokens: number, warmRead = prefixTokens, model: any = anthropicStyleModel, variant: Variant = {}) {
   const handlers = new Map<string, Function>();
   const branch: { type: string; kind: string; timestamp: string }[] = [];
@@ -35,7 +35,7 @@ function harness(prefixTokens: number, warmRead = prefixTokens, model: any = ant
     registerTool: (definition: any) => (tool = definition),
     registerMessageRenderer() {},
     appendEntry: (customType: string, data: any) => entries.push({ customType, data }),
-    appendUsage: variant.withoutAppendUsage ? undefined : (record: unknown) => usageRecords.push(record),
+    appendUsage: (record: unknown) => usageRecords.push(record),
     sendMessage: (message: any) => entries.push({ customType: "message", data: message }),
     getSettings: () => ({}),
   };
@@ -239,15 +239,6 @@ test("a failed warm adds no usage to Pi's session totals", async () => {
   assert.equal(run.warms.length, 1);
   assert.deepEqual(run.usageRecords, []);
   assert.equal(run.entries.find((entry) => entry.data.kind === "stop")?.data.reason, "guard");
-});
-
-test("on Pi 1.7, without pi.appendUsage, warms are recorded as today and warming goes on", async () => {
-  const run = harness(3_000, 3_000, anthropicStyleModel, { withoutAppendUsage: true });
-  await run.arm(40);
-  await advance(561_000);
-  assert.equal(run.warms.length, 2);
-  assert.equal(run.entries.filter((entry) => entry.data.kind === "warm").length, 2);
-  assert.ok(!run.entries.some((entry) => entry.data.kind === "stop"));
 });
 
 test("a mid-window wake pauses warming and resumes toward the same deadline, without double-warming", async () => {
