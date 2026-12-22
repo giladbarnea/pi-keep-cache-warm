@@ -48,7 +48,7 @@ The transcript shows one line; the agent gets the full sentence:
 
 - **Capped at break-even:** refreshes stop once they would cost more than the cold start they prevent, priced by Pi's own cost rule: about 55 minutes on Anthropic's 5-minute cache, 81 when Pi warms too. The reply says when it capped.
 - **Stops on a miss:** if a refresh ever fails to read the whole cached prompt, warming stops at once and the session shows what it read.
-- **Counted in your costs:** on Pi 1.8, every refresh appears in the footer and `/session` totals. On Pi 1.7, which gives extensions no way to add usage, Pi's totals leave them out; each refresh is still saved as a session entry.
+- **Counted in your costs:** every refresh appears in the footer and `/session` totals.
 
 ---
 

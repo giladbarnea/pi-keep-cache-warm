@@ -288,8 +288,7 @@ export default function keepCacheWarm(pi: ExtensionAPI): void {
     }
     const usage: Usage = message.usage;
     pi.appendEntry(ENTRY_TYPE, { kind: "warm", provider: message.provider, model: message.model, usage });
-    // Pi 1.7 has no appendUsage; from 1.8, the warm counts in Pi's session totals.
-    if (typeof pi.appendUsage === "function") pi.appendUsage({ kind: USAGE_KIND, provider: message.provider, model: message.responseModel ?? message.model, usage });
+    pi.appendUsage({ kind: USAGE_KIND, provider: message.provider, model: message.responseModel ?? message.model, usage });
     run.warms += 1;
     run.cost += usage.cost.total;
     if (!readWholePrefix(usage, run.prefixTokens)) {
