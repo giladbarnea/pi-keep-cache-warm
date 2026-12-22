@@ -7,7 +7,7 @@
 [![Pi extension](https://shieldcn.dev/badge/pi-extension.svg?variant=secondary)](https://github.com/earendil-works/pi)
 [![npm version](https://shieldcn.dev/npm/%40giladbarnea%2Fpi-keep-cache-warm.svg?variant=secondary)](https://www.npmjs.com/package/@giladbarnea/pi-keep-cache-warm)
 [![CI tests](https://shieldcn.dev/github/ci/giladbarnea/pi-keep-cache-warm.svg?workflow=test.yml&branch=main&variant=secondary)](https://github.com/giladbarnea/pi-keep-cache-warm/actions/workflows/test.yml)
-[![Pi 1.7 and 1.8](https://shieldcn.dev/badge/Pi-1.7_%7C_1.8.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![Pi 1.10 and 1.11](https://shieldcn.dev/badge/Pi-1.10_%7C_1.11.svg?variant=secondary)](https://github.com/earendil-works/pi)
 [![TypeScript](https://shieldcn.dev/badge/typescript.svg?logo=typescript&variant=secondary)](https://www.typescriptlang.org/)
 [![MIT license](https://shieldcn.dev/github/license/giladbarnea/pi-keep-cache-warm.svg?variant=secondary)](https://github.com/giladbarnea/pi-keep-cache-warm/blob/main/LICENSE)
 
@@ -23,7 +23,7 @@ Pi stops warming the cache after 30 idle minutes. Your agent knows when it will 
 pi install npm:@giladbarnea/pi-keep-cache-warm
 ```
 
-Pi 1.7 & 1.8 · zero config.
+Pi 1.10 & 1.11 · zero config.
 
 ---
 
