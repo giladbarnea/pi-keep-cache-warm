@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { CustomMessageComponent, initTheme, type Theme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { createEventBus, CustomMessageComponent, initTheme, type Theme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { Text, visibleWidth } from "@earendil-works/pi-tui";
 import keepCacheWarm from "../index.ts";
 
@@ -25,6 +25,7 @@ const model = {
 
 let tool: any;
 const messageRenderers = new Map<string, any>();
+const events = createEventBus();
 /** The theme Pi hands to renderers, captured through a probe tool. */
 let theme: Theme;
 const handlers = new Map<string, Function>();
@@ -37,6 +38,7 @@ before(() => {
   const pi: any = {
     on: (event: string, handler: Function) => handlers.set(event, handler),
     registerTool: (definition: unknown) => (tool = definition),
+    events,
     registerMessageRenderer: (customType: string, renderer: unknown) => messageRenderers.set(customType, renderer),
     appendEntry() {},
     getSettings: () => ({}),
@@ -51,8 +53,8 @@ const plain = (line: string) => line.replace(/\x1b\[[0-9;:]*m/g, "").replaceAll(
 const textResult = (text: string, isError = false): Result => ({ content: [{ type: "text", text }], isError });
 
 /** Renders the tool through Pi's own tool-execution component, as the transcript does. */
-function renderTool({ result, executionStarted = true, width = 110, expanded = false }: { result?: Result; executionStarted?: boolean; width?: number; expanded?: boolean }): string[] {
-  const component = new ToolExecutionComponent("keep_cache_warm", "warm-1", { minutes: 50 }, {}, tool, { requestRender() {} } as any, "/");
+function renderTool({ result, executionStarted = true, width = 110, expanded = false, renderers = tool }: { result?: Result; executionStarted?: boolean; width?: number; expanded?: boolean; renderers?: any }): string[] {
+  const component = new ToolExecutionComponent("keep_cache_warm", "warm-1", { minutes: 50 }, {}, renderers, { requestRender() {} } as any, "/");
   if (executionStarted) component.markExecutionStarted();
   if (result) component.updateResult(result, false);
   component.setExpanded(expanded);
@@ -206,4 +208,27 @@ test("a running call shows only the label in the warning color, and nothing befo
   const lines = renderTool({});
   assert.deepEqual(lines.map(plain), ["", "● Keep Cache Warm"]);
   assert.ok(lines[1]!.startsWith(theme.fg("warning", "● ")));
+});
+
+test("nested in Code Mode, the call draws like its direct row when expanded, and never takes more than one line when collapsed", () => {
+  const lookup = (toolName: string): unknown => {
+    const request: { toolName: string; renderers?: unknown } = { toolName };
+    events.emit("pi-tool-renderers:lookup", request);
+    return request.renderers;
+  };
+  const nested = lookup("keep_cache_warm");
+  const results = [textResult(ARMED), textResult(CAPPED), textResult("Cache warming cancelled."), textResult("An unknown text that is much too long for a narrow terminal."), textResult("Refused.\nSecond line.", true)];
+  for (const result of results) {
+    for (const width of [140, 76, 46]) {
+      assert.deepEqual(renderTool({ result, width, expanded: true, renderers: nested }), renderTool({ result, width, expanded: true }));
+      const [blank, line, ...more] = renderTool({ result, width, renderers: nested });
+      assert.equal(blank, "");
+      assert.deepEqual(more, [], `Expected one line at ${width} columns`);
+      assert.ok(visibleWidth(line!) <= width);
+      const direct = renderTool({ result, width });
+      if (direct.length === 2) assert.deepEqual([blank, line], direct, "A direct row of one line stays as it is");
+    }
+  }
+  assert.deepEqual(renderTool({ result: textResult(CAPPED), width: 76, renderers: nested }).map(plain), ["", `${CAPPED_LINE.slice(0, 75)}…`]);
+  assert.equal(lookup("read"), undefined);
 });

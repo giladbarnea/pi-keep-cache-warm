@@ -8,7 +8,7 @@ import {
   type Model,
   type Usage,
 } from "@earendil-works/pi-ai";
-import { defineTool, type ExtensionAPI, type ExtensionContext, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
+import { defineTool, type ExtensionAPI, type ExtensionContext, type Theme, type ThemeColor, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { type Component, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { breakEvenDeadline, nextStep, readWholePrefix } from "./schedule.ts";
@@ -120,6 +120,20 @@ function renderReceipt(text: string, theme: Theme): Component {
   }
   if (text === CANCELLED_SENTENCE) return new ReceiptLine([`${label(theme, "muted")}${dot}${theme.fg("muted", "cancelled")}`]);
   return new Text(`${label(theme, "muted")}${dot}${theme.fg("toolOutput", text)}`, 0, 0);
+}
+
+/** Wide enough for any receipt on one line, so clipping it keeps its longest beginning. */
+const UNWRAPPED = 10_000;
+
+/** A row that never wraps: as it is when it takes one line, else that line clipped with "…". */
+function oneLine(row: Component): Component {
+  return {
+    invalidate: () => row.invalidate(),
+    render: (width) => {
+      const lines = row.render(width);
+      return lines.length <= 1 ? lines : [truncateToWidth(row.render(UNWRAPPED)[0]!, width, "…")];
+    },
+  };
 }
 
 /** The last real session request: its exact provider payload, what it cached, and whether it ended in an error or abort. */
@@ -355,50 +369,61 @@ export default function keepCacheWarm(pi: ExtensionAPI): void {
     start(ctx, "resume");
   });
 
-  pi.registerTool(
-    defineTool({
-      name: "keep_cache_warm",
-      label: "Keep Cache Warm",
-      description:
-        "Keep this session's prompt cache warm while you wait for something you know will wake you, such as a reminder you set or a report you asked for. Call it in the same turn as setting that reminder, with how many minutes from now the cache should stay warm. Warming starts when your turn ends, unless it fails or is cancelled. A turn in between (a reminder or a message waking you) pauses it, and it resumes toward the same deadline when that turn ends, unless it fails or is cancelled, which closes the window. It is capped at the break-even point, past which a cold restart is cheaper. Call it with 0 to cancel.",
-      parameters: Type.Object({
-        minutes: Type.Number({ minimum: 0, description: "Minutes from now the cache should stay warm; 0 cancels." }),
-      }),
-      async execute(_toolCallId, { minutes }, _signal, _onUpdate, ctx) {
-        if (minutes === 0) {
-          pendingDeadline = null;
-          return { content: [{ type: "text" as const, text: "Cache warming cancelled." }], details: { grantedMinutes: 0 } };
-        }
-        const model = ctx.model;
-        if (!model || !lastRequest) throw new Error("No previous request to keep warm.");
-        if (lastRequest.prefixTokens === 0) throw new Error("The last request cached nothing, so there is nothing to keep warm.");
-        if (!isCacheWarmingReplayable(model, { reasoning: ctx.thinkingLevel === "off" ? undefined : ctx.thinkingLevel })) {
-          throw new Error(`${model.provider}/${model.id} cannot be replayed with a one-token cap at this thinking level.`);
-        }
-        const cap = capDeadline(lastRequest);
-        if (cap === undefined) throw new Error(`Pi declares no prompt cache lifetime for ${model.provider}/${model.id}.`);
-        const piWarms = piWillWarm(model, lastRequest.prefixTokens);
-        const now = Date.now();
-        const capMinutes = Math.floor((cap - now) / MINUTE);
-        if (capMinutes < 1) throw new Error("Keeping the cache warm no longer pays: a cold restart is cheaper.");
-        const grantedMinutes = Math.min(minutes, capMinutes);
-        pendingDeadline = now + grantedMinutes * MINUTE;
-        const until = `${grantedMinutes} min from now (${new Date(pendingDeadline).toLocaleTimeString()})`;
-        const text =
-          grantedMinutes < minutes
-            ? `Keeping the cache warm until ${until}, not ${minutes}: past that, a cold restart is cheaper than keeping it warm. Warming starts when this turn ends, unless it fails or is cancelled.`
-            : `Keeping the cache warm until ${until}. Warming starts when this turn ends, unless it fails or is cancelled.`;
-        return {
-          content: [{ type: "text" as const, text }],
-          details: { grantedMinutes, capMinutes, piWillWarm: piWarms },
-        };
-      },
-      renderShell: "self",
-      renderCall: (_arguments, theme, context) => new Text(context.executionStarted && context.isPartial ? label(theme, "warning") : "", 0, 0),
-      renderResult: (result, options, theme, context) => {
-        const text = result.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
-        return context.isError ? errorRows(theme, text, options.expanded) : renderReceipt(text, theme);
-      },
+  const tool = defineTool({
+    name: "keep_cache_warm",
+    label: "Keep Cache Warm",
+    description:
+      "Keep this session's prompt cache warm while you wait for something you know will wake you, such as a reminder you set or a report you asked for. Call it in the same turn as setting that reminder, with how many minutes from now the cache should stay warm. Warming starts when your turn ends, unless it fails or is cancelled. A turn in between (a reminder or a message waking you) pauses it, and it resumes toward the same deadline when that turn ends, unless it fails or is cancelled, which closes the window. It is capped at the break-even point, past which a cold restart is cheaper. Call it with 0 to cancel.",
+    parameters: Type.Object({
+      minutes: Type.Number({ minimum: 0, description: "Minutes from now the cache should stay warm; 0 cancels." }),
     }),
-  );
+    async execute(_toolCallId, { minutes }, _signal, _onUpdate, ctx) {
+      if (minutes === 0) {
+        pendingDeadline = null;
+        return { content: [{ type: "text" as const, text: "Cache warming cancelled." }], details: { grantedMinutes: 0 } };
+      }
+      const model = ctx.model;
+      if (!model || !lastRequest) throw new Error("No previous request to keep warm.");
+      if (lastRequest.prefixTokens === 0) throw new Error("The last request cached nothing, so there is nothing to keep warm.");
+      if (!isCacheWarmingReplayable(model, { reasoning: ctx.thinkingLevel === "off" ? undefined : ctx.thinkingLevel })) {
+        throw new Error(`${model.provider}/${model.id} cannot be replayed with a one-token cap at this thinking level.`);
+      }
+      const cap = capDeadline(lastRequest);
+      if (cap === undefined) throw new Error(`Pi declares no prompt cache lifetime for ${model.provider}/${model.id}.`);
+      const piWarms = piWillWarm(model, lastRequest.prefixTokens);
+      const now = Date.now();
+      const capMinutes = Math.floor((cap - now) / MINUTE);
+      if (capMinutes < 1) throw new Error("Keeping the cache warm no longer pays: a cold restart is cheaper.");
+      const grantedMinutes = Math.min(minutes, capMinutes);
+      pendingDeadline = now + grantedMinutes * MINUTE;
+      const until = `${grantedMinutes} min from now (${new Date(pendingDeadline).toLocaleTimeString()})`;
+      const text =
+        grantedMinutes < minutes
+          ? `Keeping the cache warm until ${until}, not ${minutes}: past that, a cold restart is cheaper than keeping it warm. Warming starts when this turn ends, unless it fails or is cancelled.`
+          : `Keeping the cache warm until ${until}. Warming starts when this turn ends, unless it fails or is cancelled.`;
+      return {
+        content: [{ type: "text" as const, text }],
+        details: { grantedMinutes, capMinutes, piWillWarm: piWarms },
+      };
+    },
+    renderShell: "self",
+    renderCall: (_arguments, theme, context) => new Text(context.executionStarted && context.isPartial ? label(theme, "warning") : "", 0, 0),
+    renderResult: (result, options, theme, context) => {
+      const text = result.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+      return context.isError ? errorRows(theme, text, options.expanded) : renderReceipt(text, theme);
+    },
+  });
+  pi.registerTool(tool);
+  // Pretty Codemode asks here for a nested call's renderers: the direct row, kept to one line while the Code Mode row is collapsed.
+  const nested: ToolRenderers = {
+    renderShell: tool.renderShell,
+    renderCall: tool.renderCall,
+    renderResult: (result, options, theme, context) => {
+      const row = tool.renderResult!(result, options, theme, context as never);
+      return options.expanded ? row : oneLine(row);
+    },
+  };
+  pi.events.on("pi-tool-renderers:lookup", (request) => {
+    if ((request as { toolName: string }).toolName === tool.name) Object.assign(request as object, { renderers: nested });
+  });
 }

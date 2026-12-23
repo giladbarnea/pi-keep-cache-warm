@@ -34,6 +34,7 @@ function harness(prefixTokens: number, warmRead = prefixTokens, model: any = ant
     on: (event: string, handler: Function) => handlers.set(event, handler),
     registerTool: (definition: any) => (tool = definition),
     registerMessageRenderer() {},
+    events: { on() {}, emit() {} },
     appendEntry: (customType: string, data: any) => entries.push({ customType, data }),
     appendUsage: (record: unknown) => usageRecords.push(record),
     sendMessage: (message: any) => entries.push({ customType: "message", data: message }),
